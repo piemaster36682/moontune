@@ -1,0 +1,5 @@
+Moontune.xcodeproj/
+build/
+Payload/
+*.ipa
+server/data/

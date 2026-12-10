@@ -1,0 +1,26 @@
+name: moontune
+# Moontune: Moonfin-style music web app. Plays from Navidrome, requests go to Lidarr.
+# Runs the stock Node image with the app's code in /DATA/AppData/moontune/app (no build needed).
+# Reaches Navidrome and Lidarr by your server IP (replace YOUR-SERVER-IP below). The Lidarr API key is read from
+# Lidarr's own config.xml, so there's nothing to paste in.
+services:
+  moontune:
+    image: node:22-alpine
+    container_name: moontune
+    user: 999:1000
+    working_dir: /app
+    command: node server.js
+    environment:
+      - TZ=Etc/UTC
+      - PORT=4545
+      - NAVIDROME_URL=http://YOUR-SERVER-IP:4533
+      - LIDARR_URL=http://YOUR-SERVER-IP:8686
+      - LIDARR_CONFIG=/lidarr/config.xml
+      - DATA_DIR=/data
+    volumes:
+      - /DATA/AppData/moontune/app:/app:ro
+      - /DATA/AppData/moontune/data:/data
+      - /DATA/AppData/lidarr/config.xml:/lidarr/config.xml:ro
+    ports:
+      - 4545:4545
+    restart: unless-stopped
