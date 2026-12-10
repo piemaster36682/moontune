@@ -1,7 +1,6 @@
 name: Build iOS app
 on:
-  push:
-    branches: [main]
+  # Push builds are off while the GitHub account is billing-locked; Codemagic builds instead.
   workflow_dispatch:
 permissions:
   contents: write
