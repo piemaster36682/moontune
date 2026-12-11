@@ -178,6 +178,11 @@ struct QueueView: View {
             Text("Nothing else queued. Instant mix keeps the music going.").foregroundStyle(Color.dim).multilineTextAlignment(.center).padding(30).frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ScrollView {
+                Button { Sheets.shared.add(player.queue, title: "the queue") } label: {
+                    Label("Save queue as playlist", systemImage: "music.note.list").font(.system(size: 15, weight: .bold))
+                        .padding(.horizontal, 18).frame(minHeight: 42).glass(21)
+                }
+                .padding(.bottom, 10)
                 LazyVStack(spacing: 0) {
                     ForEach(Array(up.enumerated()), id: \.offset) { i, s in
                         TrackRow(song: s, number: "\(i + 1)", showArt: true) { player.jump(toUpNext: i) }

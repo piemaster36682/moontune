@@ -88,6 +88,7 @@ struct CollectionMenu: View {
         Button { run { player.play($0, shuffle: true) } } label: { Label("Shuffle", systemImage: "shuffle") }
         Button { run { player.playNext($0); Toast.shared.show("Plays next") } } label: { Label("Play next", systemImage: "text.line.first.and.arrowtriangle.forward") }
         Button { run { player.add($0); Toast.shared.show("Added to the queue") } } label: { Label("Add to queue", systemImage: "text.badge.plus") }
+        Button { run { Sheets.shared.add($0) } } label: { Label("Add to playlist…", systemImage: "music.note.list") }
     }
     func run(_ f: @escaping ([Song]) -> Void) {
         Task {
@@ -107,6 +108,7 @@ struct TrackRow: View {
     let number: String?
     var showArt = false
     var showAlbum = false
+    var onRemove: (() -> Void)? = nil
     let onTap: () -> Void
     @EnvironmentObject var player: Player
     var isNow: Bool { player.current?.id == song.id }
@@ -128,14 +130,14 @@ struct TrackRow: View {
             }
             Spacer(minLength: 8)
             Text(fmtTime(Double(song.duration ?? 0))).font(.system(size: 13).monospacedDigit()).foregroundStyle(Color.dim)
-            Menu { SongMenu(song: song) } label: {
+            Menu { SongMenu(song: song); if let onRemove { Button(role: .destructive, action: onRemove) { Label("Remove from this playlist", systemImage: "minus.circle") } } } label: {
                 Image(systemName: "ellipsis").font(.system(size: 16, weight: .bold)).foregroundStyle(Color.dim).frame(width: 36, height: 44)
             }
         }
         .padding(.horizontal, 14).padding(.vertical, 6)
         .contentShape(Rectangle())
         .onTapGesture(perform: onTap)
-        .contextMenu { SongMenu(song: song) }
+        .contextMenu { SongMenu(song: song); if let onRemove { Button(role: .destructive, action: onRemove) { Label("Remove from this playlist", systemImage: "minus.circle") } } }
     }
 }
 
@@ -145,6 +147,7 @@ struct SongMenu: View {
     var body: some View {
         Button { player.playNext([song]); Toast.shared.show("Plays next") } label: { Label("Play next", systemImage: "text.line.first.and.arrowtriangle.forward") }
         Button { player.add([song]); Toast.shared.show("Added to the queue") } label: { Label("Add to queue", systemImage: "text.badge.plus") }
+        Button { Sheets.shared.add([song]) } label: { Label("Add to playlist…", systemImage: "music.note.list") }
         Button { Task { await player.instantMix(from: song) } } label: { Label("Instant mix", systemImage: "waveform") }
         Button {
             let on = song.starred == nil
@@ -159,6 +162,7 @@ struct TrackList: View {
     var showAlbum = false
     var useIndex = false
     var discs = false
+    var onRemove: ((Int) -> Void)? = nil
     @EnvironmentObject var player: Player
     var body: some View {
         let multi = discs && Set(songs.map { $0.discNumber ?? 1 }).count > 1
@@ -167,7 +171,8 @@ struct TrackList: View {
                 if multi && (i == 0 || (songs[i - 1].discNumber ?? 1) != (s.discNumber ?? 1)) {
                     Text("Disc \(s.discNumber ?? 1)").font(.system(size: 14, weight: .bold)).foregroundStyle(Color.dim).padding(.horizontal, 18).padding(.top, 14).padding(.bottom, 4)
                 }
-                TrackRow(song: s, number: useIndex ? "\(i + 1)" : "\(s.track ?? i + 1)", showArt: showArt, showAlbum: showAlbum) { player.play(songs, at: i) }
+                TrackRow(song: s, number: useIndex ? "\(i + 1)" : "\(s.track ?? i + 1)", showArt: showArt, showAlbum: showAlbum,
+                         onRemove: onRemove.map { f -> (() -> Void) in { f(i) } }) { player.play(songs, at: i) }
                 if i < songs.count - 1 { Divider().overlay(Color.white.opacity(0.05)).padding(.leading, 14) }
             }
         }

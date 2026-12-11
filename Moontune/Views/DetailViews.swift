@@ -102,8 +102,14 @@ struct AlbumView: View {
 struct PlaylistView: View {
     let id: String
     @EnvironmentObject var player: Player
+    @EnvironmentObject var api: API
+    @Environment(\.dismiss) var dismiss
     @State private var pl: Playlist?
     @State private var error: String?
+    @State private var askRename = false
+    @State private var newName = ""
+    @State private var askDelete = false
+    var mine: Bool { pl != nil && (pl?.owner == nil || pl?.owner == api.me?.user) }
     var body: some View {
         ScrollView {
             if let p = pl {
@@ -114,20 +120,47 @@ struct PlaylistView: View {
                         PillButton(title: "Play", icon: "play.fill", primary: true) { player.play(songs) }
                         PillButton(title: "Shuffle", icon: "shuffle") { player.play(songs, shuffle: true) }
                     }
-                    TrackList(songs: songs, showArt: true, showAlbum: true, useIndex: true)
+                    if songs.isEmpty { EmptyNote(text: "This playlist is empty. Add songs from any song's ⋯ menu, or from an album's menu.") }
+                    else {
+                        TrackList(songs: songs, showArt: true, showAlbum: true, useIndex: true, onRemove: mine ? { i in
+                            Task { do { try await api.removeFromPlaylist(id, index: i); await reload(); Toast.shared.show("Removed from playlist") } catch { Toast.shared.show(error.localizedDescription) } }
+                        } : nil)
+                    }
                 }
                 .padding(16).padding(.bottom, 20)
             } else if let error { ErrorView(message: error) } else { Loading().padding(.top, 120) }
         }
+        .toolbar {
+            if mine {
+                Menu {
+                    Button { newName = pl?.name ?? ""; askRename = true } label: { Label("Rename", systemImage: "pencil") }
+                    Button(role: .destructive) { askDelete = true } label: { Label("Delete playlist", systemImage: "trash") }
+                } label: { Image(systemName: "ellipsis.circle") }
+            }
+        }
+        .alert("Rename playlist", isPresented: $askRename) {
+            TextField("Name", text: $newName)
+            Button("Save") {
+                let n = newName.trimmingCharacters(in: .whitespacesAndNewlines); guard !n.isEmpty else { return }
+                Task { do { try await api.renamePlaylist(id, name: n); await reload() } catch { Toast.shared.show(error.localizedDescription) } }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+        .confirmationDialog("Delete “\(pl?.name ?? "")”? The songs stay in your library.", isPresented: $askDelete, titleVisibility: .visible) {
+            Button("Delete playlist", role: .destructive) {
+                Task { do { try await api.deletePlaylist(id); Toast.shared.show("Playlist deleted"); dismiss() } catch { Toast.shared.show(error.localizedDescription) } }
+            }
+        }
         .background(ArtBackdrop(coverId: pl?.coverArt ?? id))
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { pl = try? await API.shared.rest("getPlaylist", ["id": id]).playlist }
+        .refreshable { await reload() }
         .task {
             guard pl == nil else { return }
             do { pl = try await API.shared.rest("getPlaylist", ["id": id]).playlist; Accent.shared.from(pl?.coverArt ?? id) }
             catch { self.error = error.localizedDescription }
         }
     }
+    func reload() async { if let p = try? await API.shared.rest("getPlaylist", ["id": id]).playlist { pl = p } }
 }
 
 struct ArtistView: View {

@@ -134,6 +134,47 @@ async function requestArtist(foreignArtistId) {
   return { status: 'following' };
 }
 
+// ---------- library stats (cached for 10 minutes per user) ----------
+const statsCache = {};
+async function libraryStats(s, fresh) {
+  const c = statsCache[s.u];
+  if (!fresh && c && Date.now() - c.at < 10 * 60 * 1000) return c.data;
+  const ok = r => (r && r.status === 'ok' ? r : {});
+  const [scan, artists, genres, playlists, starred] = await Promise.all([
+    subsonic(s, 'getScanStatus').then(ok), subsonic(s, 'getArtists').then(ok), subsonic(s, 'getGenres').then(ok),
+    subsonic(s, 'getPlaylists').then(ok), subsonic(s, 'getStarred2').then(ok)]);
+  // walk every song once (empty search returns the whole library, 500 at a time)
+  let songs = 0, seconds = 0, bytes = 0, plays = 0; const fmt = {}, decades = {}, albums = new Set();
+  for (let off = 0; off < 200000; off += 500) {
+    const r = ok(await subsonic(s, 'search3', { query: '', songCount: 500, songOffset: off, albumCount: 0, artistCount: 0 }));
+    const page = r.searchResult3?.song || [];
+    for (const x of page) {
+      songs++; seconds += x.duration || 0; bytes += x.size || 0; plays += x.playCount || 0;
+      if (x.albumId) albums.add(x.albumId);
+      const f = (x.suffix || 'other').toUpperCase(); fmt[f] = (fmt[f] || 0) + 1;
+      if (x.year) { const d = Math.floor(x.year / 10) * 10; decades[d] = (decades[d] || 0) + 1; }
+    }
+    if (page.length < 500) break;
+  }
+  const artistList = (artists.artists?.index || []).flatMap(i => i.artist || []);
+  const data = {
+    songs, albums: albums.size, artists: artistList.length, seconds, bytes, plays,
+    playlists: (playlists.playlists?.playlist || []).length,
+    favorites: { songs: (starred.starred2?.song || []).length, albums: (starred.starred2?.album || []).length, artists: (starred.starred2?.artist || []).length },
+    genres: (genres.genres?.genre || []).filter(g => g.songCount).sort((a, b) => b.songCount - a.songCount).slice(0, 12).map(g => ({ name: g.value, songs: g.songCount, albums: g.albumCount })),
+    formats: Object.entries(fmt).sort((a, b) => b[1] - a[1]).map(([name, songs]) => ({ name, songs })),
+    decades: Object.entries(decades).sort((a, b) => a[0] - b[0]).map(([decade, songs]) => ({ decade: +decade, songs })),
+    lastScan: scan.scanStatus?.lastScan || null, scanning: !!scan.scanStatus?.scanning,
+    lidarr: null,
+  };
+  if (lidarrOn()) {
+    const [q, m, ar] = await Promise.all([lidarr('/queue?pageSize=1').catch(() => null), lidarr('/wanted/missing?pageSize=1&monitored=true').catch(() => null), lidarr('/artist').catch(() => null)]);
+    data.lidarr = { downloading: q?.totalRecords ?? null, missing: m?.totalRecords ?? null, artists: Array.isArray(ar) ? ar.length : null, following: Array.isArray(ar) ? ar.filter(a => a.monitored).length : null };
+  }
+  statsCache[s.u] = { at: Date.now(), data };
+  return data;
+}
+
 // ---------- playlist import ----------
 const importer = require('./import.js')({ DATA, subsonic, requestAlbum, lidarrOn });
 setInterval(() => importer.refreshAll().catch(() => {}), 20 * 60 * 1000);
@@ -198,6 +239,7 @@ const server = http.createServer(async (req, res) => {
       if (!s) return send(res, 401, { error: 'Not signed in' });
       if (p.startsWith('/rest/')) return proxyRest(req, res, s, url);
       if (p === '/api/me') return send(res, 200, { user: s.u, lidarr: lidarrOn() });
+      if (p === '/api/stats') return send(res, 200, await libraryStats(s, url.searchParams.has('fresh')));
       if (p === '/api/imports') {
         if (req.method === 'POST') return send(res, 200, await importer.create(s.u, s, await readBody(req)));
         return send(res, 200, importer.list(s.u));

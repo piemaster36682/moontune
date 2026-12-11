@@ -6,6 +6,7 @@ struct MoontuneApp: App {
     @StateObject private var player = Player.shared
     @StateObject private var accent = Accent.shared
     @StateObject private var toast = Toast.shared
+    @StateObject private var sheets = Sheets.shared
 
     var body: some Scene {
         WindowGroup {
@@ -22,6 +23,7 @@ struct MoontuneApp: App {
             .environmentObject(player)
             .environmentObject(accent)
             .environmentObject(toast)
+            .environmentObject(sheets)
             .preferredColorScheme(.dark)
             .tint(accent.color)
             .task { await api.checkSession() }
@@ -38,6 +40,7 @@ enum Route: Hashable {
     case artists
     case playlists
     case favorites
+    case stats
 }
 
 struct RouteViews: ViewModifier {
@@ -52,6 +55,7 @@ struct RouteViews: ViewModifier {
             case .artists: ArtistsView()
             case .playlists: PlaylistsView()
             case .favorites: FavoritesView()
+            case .stats: StatsView()
             }
         }
     }
@@ -62,6 +66,7 @@ struct RootView: View {
     @EnvironmentObject var player: Player
     @EnvironmentObject var toast: Toast
     @EnvironmentObject var api: API
+    @EnvironmentObject var sheets: Sheets
     @State private var tab = 0
 
     var body: some View {
@@ -77,7 +82,13 @@ struct RootView: View {
                     .tabItem { Label("Request", systemImage: "plus.circle.fill") }.tag(3)
             }
         }
-        .fullScreenCover(isPresented: $player.showNowPlaying) { NowPlayingView() }
+        .fullScreenCover(isPresented: $player.showNowPlaying) {
+            NowPlayingView()
+                .sheet(item: $sheets.addToPlaylist) { PlaylistPicker(batch: $0).environmentObject(api).environmentObject(player).preferredColorScheme(.dark) }
+        }
+        .sheet(item: Binding(get: { player.showNowPlaying ? nil : sheets.addToPlaylist }, set: { sheets.addToPlaylist = $0 })) {
+            PlaylistPicker(batch: $0).environmentObject(api).environmentObject(player).preferredColorScheme(.dark)
+        }
         .overlay(alignment: .top) {
             if let m = toast.message {
                 Text(m).font(.system(size: 15, weight: .semibold)).padding(.horizontal, 18).padding(.vertical, 12)

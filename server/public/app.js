@@ -32,8 +32,9 @@ const EQ = '<span class="eq"><i></i><i></i><i></i></span>';
 
 // ---------- API ----------
 let ME = null;
-async function api(method, params = {}) {
+async function api(method, params = {}, extra = []) {
   const q = new URLSearchParams({ f: 'json', ...params });
+  for (const [k, v] of extra) q.append(k, v);
   const r = await fetch(`/rest/${method}?${q}`, { credentials: 'same-origin' });
   if (r.status === 401) { showLogin(); throw new Error('signed out'); }
   const j = await r.json();
@@ -100,7 +101,7 @@ const artistCard = a => `<a class="card art" href="#/artist/${esc(a.id)}" data-c
   <div class="cov round"><span class="ini">${esc((a.name || '?').trim().charAt(0).toUpperCase())}</span>${im(a.coverArt || 'ar-' + a.id, 300, a.name, '')}</div><div class="t">${esc(a.name)}</div><div class="s">${a.albumCount ? a.albumCount + (a.albumCount == 1 ? ' album' : ' albums') : 'Artist'}</div></a>`;
 const playlistCard = p => `<a class="card" href="#/playlist/${esc(p.id)}" data-ctx="playlist" data-id="${esc(p.id)}">
   <div class="cov">${im(p.coverArt || p.id, 300, p.name)}<button class="qp" data-qplay="playlist" data-id="${esc(p.id)}" aria-label="Play ${esc(p.name)}">${I.play}</button></div>
-  <div class="t">${esc(p.name)}</div><div class="s">${p.songCount || 0} songs</div></a>`;
+  <div class="t">${esc(p.name)}</div><div class="s">${p.songCount || 0} song${p.songCount === 1 ? '' : 's'}</div></a>`;
 const row = (title, cards, link) => cards ? `<section class="row"><div class="rowHead"><h2>${esc(title)}</h2>${link ? `<a href="${link}">See all</a>` : ''}</div><div class="rail">${cards}</div></section>` : '';
 const skRow = () => `<section class="row"><div class="rowHead"><h2 class="sk" style="width:180px;height:26px;border-radius:8px"></h2></div><div class="rail">${'<div class="card"><div class="cov sk"></div></div>'.repeat(8)}</div></section>`;
 
@@ -232,15 +233,17 @@ V.album = async (q, id) => {
 
 V.playlists = async () => {
   const r = await api('getPlaylists'); const p = arr(r.playlists?.playlist);
-  app.innerHTML = `<div class="page"><div class="pageHead"><h1>Playlists</h1></div></div><div class="grid">${p.map(playlistCard).join('') || '<div class="empty">No playlists yet. Make them in Navidrome and they show up here.</div>'}</div>`;
+  app.innerHTML = `<div class="page"><div class="pageHead"><h1>Playlists</h1><button class="btn pri" data-newpl="1">${I.plus}New playlist</button></div></div><div class="grid">${p.map(playlistCard).join('') || '<div class="empty">No playlists yet. Make one here, add songs from any song\'s ⋯ menu, or import one from Spotify.</div>'}</div>`;
 };
+let curPl = null;
 V.playlist = async (q, id) => {
   const r = await api('getPlaylist', { id }); const p = r.playlist; const songs = arr(p.entry);
+  const mine = !p.owner || p.owner === ME?.user; curPl = mine ? { id, name: p.name } : null;
   app.innerHTML = `<div class="det"><div class="bg" style="background-image:url('${coverUrl(p.coverArt || id, 600)}')"></div>
     <div class="frost"><div class="cov">${im(p.coverArt || id, 600, p.name)}</div><div><div class="kick">Playlist</div><h1>${esc(p.name)}</h1>
     <div class="meta"><span>${songs.length} songs, ${long(p.duration)}</span>${p.owner ? `<span>by ${esc(p.owner)}</span>` : ''}</div>${p.comment ? `<p class="bio">${esc(p.comment)}</p>` : ''}
-    <div class="acts"><button class="btn pri" data-playlist="pl" data-i="0">${I.play}Play</button><button class="btn" data-playlist="pl" data-shuffle="1">${I.shuf}Shuffle</button></div></div></div>
-    ${trackRows('pl', songs, { art: true, album: true, index: true })}</div>`;
+    <div class="acts"><button class="btn pri" data-playlist="pl" data-i="0">${I.play}Play</button><button class="btn" data-playlist="pl" data-shuffle="1">${I.shuf}Shuffle</button>${mine ? `<button class="btn" data-plrename="1">Rename</button><button class="btn" data-pldelete="1">Delete</button>` : ''}</div></div></div>
+    ${songs.length ? trackRows('pl', songs, { art: true, album: true, index: true }) : `<div class="empty">This playlist is empty. Add songs from any song's ⋯ menu, or from an album's menu.</div>`}</div>`;
   accentFrom(p.coverArt || id);
 };
 
@@ -479,7 +482,7 @@ function renderNp() {
 }
 function npBody() {
   const b = $('#npBody'); if (!b) return;
-  if (npTab === 'q') { const up = P.q.slice(P.i + 1, P.i + 101); b.innerHTML = up.length ? `<div class="queue">${trackRows('queue', up, { art: true, index: true }).replace('<div class="tracks">', '<div>')}</div>` : '<div class="empty">Nothing else queued. Instant mix keeps the music going.</div>'; return; }
+  if (npTab === 'q') { const up = P.q.slice(P.i + 1, P.i + 101); b.innerHTML = up.length ? `<div class="acts" style="margin:0 0 12px"><button class="btn" data-savequeue="1">${I.list}Save queue as playlist</button></div><div class="queue">${trackRows('queue', up, { art: true, index: true }).replace('<div class="tracks">', '<div>')}</div>` : '<div class="empty">Nothing else queued. Instant mix keeps the music going.</div>'; return; }
   const s = P.cur();
   const show = () => {
     const L = P.lyr;
@@ -551,10 +554,10 @@ async function star(btn) {
     if (key === 'id') P.q.forEach(s => { if (s.id === id) s.starred = on ? undefined : new Date().toISOString(); });
   } catch (e) { toast(e.message); }
 }
-function songMenu(btn, s) {
+function songMenu(btn, s, extra = []) {
   const b = btn.getBoundingClientRect();
   ctx(b.left - 150, b.bottom + 4, [
-    ['Play next', () => P.playNext([s])], ['Add to queue', () => P.add([s])], ['Instant mix', () => mix(s.id)],
+    ['Play next', () => P.playNext([s])], ['Add to queue', () => P.add([s])], ['Add to playlist…', () => addToPlaylist([s])], ['Instant mix', () => mix(s.id)], ...extra,
     [s.starred ? 'Remove from favorites' : 'Add to favorites', async () => { await api(s.starred ? 'unstar' : 'star', { id: s.id }); s.starred = s.starred ? undefined : 1; toast(s.starred ? 'Added to favorites' : 'Removed from favorites'); }],
     ...(s.albumId ? [['Go to album', () => { closeNp(); location.hash = '#/album/' + s.albumId; }]] : []),
     ...(s.artistId ? [['Go to artist', () => { closeNp(); location.hash = '#/artist/' + s.artistId; }]] : []),
@@ -563,6 +566,7 @@ function songMenu(btn, s) {
 function collMenu(x, y, kind, id) {
   const get = kind === 'album' ? () => albumSongs(id) : kind === 'playlist' ? () => playlistSongs(id) : () => artistSongs(id);
   ctx(x, y, [['Play', async () => P.play(await get())], ['Shuffle', async () => P.play(await get(), 0, true)], ['Play next', async () => P.playNext(await get())], ['Add to queue', async () => P.add(await get())],
+    ['Add to playlist…', async () => addToPlaylist(await get())],
     ...(kind === 'artist' ? [['Artist mix', () => artistMix(id)]] : [])]);
 }
 async function artistMix(id) {
@@ -574,6 +578,89 @@ async function artistMix(id) {
   P.play(songs);
   void a;
 }
+
+// ---------- modal ----------
+function modal(html, onReady) {
+  closeModal(); closeCtx();
+  const m = document.createElement('div'); m.className = 'modalWrap'; m.id = 'modal';
+  m.innerHTML = `<div class="modal" role="dialog" aria-modal="true">${html}</div>`;
+  m.addEventListener('click', e => { if (e.target === m || e.target.closest('[data-mclose]')) closeModal(); });
+  document.body.append(m); onReady?.(m.firstElementChild);
+  m.querySelector('input,button')?.focus();
+}
+function closeModal() { $('#modal')?.remove(); }
+
+// ---------- playlist editing ----------
+async function myPlaylists() { return arr((await api('getPlaylists')).playlists?.playlist).filter(p => !p.owner || p.owner === ME?.user); }
+function nameForm(title, value, btn, onSave) {
+  modal(`<h2>${esc(title)}</h2><form id="mForm"><input id="mName" value="${esc(value)}" placeholder="Playlist name" maxlength="120" autocomplete="off" aria-label="Playlist name">
+    <p class="err" id="mErr"></p><div class="acts"><button class="btn pri" type="submit">${esc(btn)}</button><button class="btn" type="button" data-mclose="1">Cancel</button></div></form>`, el => {
+    $('#mForm', el).addEventListener('submit', async e => {
+      e.preventDefault(); const name = $('#mName', el).value.trim(); if (!name) { $('#mErr', el).textContent = 'Give it a name.'; return; }
+      try { await onSave(name); closeModal(); } catch (err) { $('#mErr', el).textContent = err.message; }
+    });
+    setTimeout(() => $('#mName', el).select(), 30);
+  });
+}
+function newPlaylist(songs = []) {
+  nameForm('New playlist', '', 'Create', async name => {
+    const r = await api('createPlaylist', { name }, songs.map(s => ['songId', s.id]));
+    toast(songs.length ? `Made “${name}” with ${songs.length} song${songs.length === 1 ? '' : 's'}` : `Made “${name}”`);
+    const id = r.playlist?.id; if (id && !songs.length) location.hash = '#/playlist/' + id; else if (location.hash.startsWith('#/playlists')) route();
+  });
+}
+async function addToPlaylist(songs, isQueue = false) {
+  if (!songs.length) return;
+  const pls = await myPlaylists();
+  const label = isQueue ? `the queue (${songs.length} songs)` : songs.length === 1 ? `“${songs[0].title}”` : `${songs.length} songs`;
+  modal(`<h2>Add ${esc(label)} to…</h2><button class="plPick new" data-pnew="1">${I.plus}<span>New playlist</span></button>
+    <div class="plList">${pls.map(p => `<button class="plPick" data-pid="${esc(p.id)}"><span class="cov">${im(p.coverArt || p.id, 100)}</span><span><b>${esc(p.name)}</b><small>${p.songCount || 0} song${p.songCount === 1 ? '' : 's'}</small></span></button>`).join('')}</div>
+    <div class="acts"><button class="btn" data-mclose="1">Cancel</button></div>`, el => {
+    el.addEventListener('click', async e => {
+      const b = e.target.closest('.plPick'); if (!b) return;
+      if (b.dataset.pnew) return newPlaylist(songs);
+      b.disabled = true;
+      try {
+        const p = pls.find(x => x.id === b.dataset.pid);
+        const have = new Set(arr((await api('getPlaylist', { id: p.id })).playlist?.entry).map(x => x.id));
+        const add = songs.filter(x => !have.has(x.id));
+        if (add.length) await api('updatePlaylist', { playlistId: p.id }, add.map(x => ['songIdToAdd', x.id]));
+        closeModal(); toast(add.length ? `Added to “${p.name}”` : `Already in “${p.name}”`);
+      } catch (err) { b.disabled = false; toast(err.message); }
+    });
+  });
+}
+async function removeFromPlaylist(i) {
+  if (!curPl) return;
+  await api('updatePlaylist', { playlistId: curPl.id, songIndexToRemove: i }).then(() => { toast('Removed from playlist'); route(); }, e => toast(e.message));
+}
+function renamePlaylist() { if (curPl) nameForm('Rename playlist', curPl.name, 'Save', async name => { await api('updatePlaylist', { playlistId: curPl.id, name }); toast('Renamed'); route(); }); }
+function deletePlaylist() {
+  if (!curPl) return;
+  modal(`<h2>Delete “${esc(curPl.name)}”?</h2><p class="dim">The songs stay in your library. Only the playlist goes away.</p><div class="acts"><button class="btn pri danger" id="mDel">Delete playlist</button><button class="btn" data-mclose="1">Cancel</button></div>`, el => {
+    $('#mDel', el).addEventListener('click', async () => { try { await api('deletePlaylist', { id: curPl.id }); closeModal(); toast('Playlist deleted'); location.hash = '#/playlists'; } catch (e) { toast(e.message); } });
+  });
+}
+
+// ---------- stats ----------
+const nf = n => (n ?? 0).toLocaleString();
+const bytesFmt = b => { const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0; b = b || 0; while (b >= 1024 && i < 4) { b /= 1024; i++; } return `${b >= 100 || i === 0 ? Math.round(b) : b.toFixed(1)} ${u[i]}`; };
+const hoursFmt = s => { const h = (s || 0) / 3600; return h >= 48 ? `${Math.round(h / 24).toLocaleString()} days` : h >= 1 ? `${h.toFixed(h >= 10 ? 0 : 1)} hours` : `${Math.round((s || 0) / 60)} min`; };
+const bars = (rows, key, label) => { const max = Math.max(1, ...rows.map(r => r.songs)); return `<div class="bars">${rows.map(r => `<div class="bar"><span class="bl">${esc(label(r))}</span><span class="bt"><i style="width:${(r.songs / max * 100).toFixed(1)}%"></i></span><span class="bn">${nf(r.songs)}</span></div>`).join('')}</div>`; };
+V.stats = async q => {
+  app.innerHTML = `<div class="page"><div class="pageHead"><h1>Your library</h1></div><div class="tiles">${'<div class="tile sk" style="height:118px"></div>'.repeat(6)}</div></div>`;
+  const st = await japi('/api/stats' + (q.get('fresh') ? '?fresh=1' : ''));
+  const tile = (n, l, sub = '') => `<div class="tile"><div class="tn">${n}</div><div class="tl">${esc(l)}</div>${sub ? `<div class="ts">${sub}</div>` : ''}</div>`;
+  const avg = st.songs ? bytesFmt(st.bytes / st.songs) : '';
+  app.innerHTML = `<div class="page"><div class="pageHead"><div><h1>Your library</h1><p class="dim" style="margin:0">${st.scanning ? 'Navidrome is scanning right now. ' : ''}${st.lastScan ? 'Last scanned ' + new Date(st.lastScan).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : ''}</p></div><a class="btn" href="#/stats?fresh=${Date.now()}">Refresh</a></div>
+    <div class="tiles">${tile(nf(st.songs), 'Songs', `${nf(st.plays)} plays`)}${tile(nf(st.albums), 'Albums')}${tile(nf(st.artists), 'Artists')}${tile(hoursFmt(st.seconds), 'Of music', st.seconds >= 172800 ? `${nf(Math.round(st.seconds / 3600))} hours` : '')}${tile(bytesFmt(st.bytes), 'On disk', avg ? avg + ' per song' : '')}${tile(nf(st.playlists), 'Playlists', `${nf(st.favorites.songs)} favorite songs`)}</div>
+    ${st.lidarr ? `<h2 class="sub">Requests</h2><div class="tiles">${tile(nf(st.lidarr.downloading), 'Downloading now')}${tile(nf(st.lidarr.missing), 'Wanted, not found yet')}${tile(nf(st.lidarr.following), 'Artists followed in Lidarr', `${nf(st.lidarr.artists)} in Lidarr`)}</div>` : ''}
+    <div class="statCols">
+      ${st.genres.length ? `<section><h2 class="sub">Top genres</h2>${bars(st.genres, 'songs', r => r.name)}</section>` : ''}
+      ${st.decades.length ? `<section><h2 class="sub">By decade</h2>${bars(st.decades, 'songs', r => r.decade + 's')}</section>` : ''}
+      ${st.formats.length ? `<section><h2 class="sub">Formats</h2>${bars(st.formats, 'songs', r => r.name)}</section>` : ''}
+    </div></div>`;
+};
 
 // ---------- events ----------
 document.addEventListener('click', async e => {
@@ -587,7 +674,13 @@ document.addEventListener('click', async e => {
   if (d.playlist) { const l = lists[d.playlist]; if (l) P.play(l, +(d.i || 0), !!d.shuffle); return; }
   if (d.artplay) { P.play(await artistSongs(d.artplay), 0, !!d.shuffle); return; }
   if (d.artmix) return artistMix(d.artmix);
-  if (d.tmenu != null) { e.stopPropagation(); const l = lists[d.list]; if (l) songMenu(b, l[+d.tmenu]); return; }
+  if (d.tmenu != null) { e.stopPropagation(); const l = lists[d.list]; if (!l) return;
+    const i = +d.tmenu; const extra = d.list === 'pl' && curPl ? [['Remove from this playlist', () => removeFromPlaylist(i)]] : [];
+    songMenu(b, l[i], extra); return; }
+  if (d.newpl) return newPlaylist();
+  if (d.plrename) return renamePlaylist();
+  if (d.pldelete) return deletePlaylist();
+  if (d.savequeue) return P.cur() && addToPlaylist(P.q.slice(), true);
   if (d.amenu) { const r = b.getBoundingClientRect(); return collMenu(r.left, r.bottom + 4, 'album', d.amenu); }
   if (d.star) return star(b);
   if (d.req) return doRequest(b);
@@ -623,7 +716,7 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('change', e => { if (e.target.id === 'seek') { const s = e.target; if (A.duration) A.currentTime = A.duration * s.value / 1000; delete s.dataset.drag; } });
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape') { if ($('.ctx')) return closeCtx(); if (!$('#np').hidden) return closeNp(); }
+  if (e.key === 'Escape') { if ($('#modal')) return closeModal(); if ($('.ctx')) return closeCtx(); if (!$('#np').hidden) return closeNp(); }
   if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) return;
   if ((e.key === 'Enter') && document.activeElement?.matches('.tr,#openNp')) { document.activeElement.click(); return; }
   if (e.key === ' ' && !document.activeElement?.matches('button,a')) { e.preventDefault(); P.toggle(); }

@@ -6,7 +6,7 @@ struct LibraryView: View {
         ScrollView {
             VStack(spacing: 12) {
                 ForEach([("Albums", "square.stack", Route.albums), ("Artists", "music.mic", Route.artists),
-                         ("Playlists", "music.note.list", Route.playlists), ("Favorites", "heart", Route.favorites)], id: \.0) { item in
+                         ("Playlists", "music.note.list", Route.playlists), ("Favorites", "heart", Route.favorites), ("Stats", "chart.bar", Route.stats)], id: \.0) { item in
                     NavigationLink(value: item.2) {
                         HStack(spacing: 14) {
                             Image(systemName: item.1).font(.system(size: 20, weight: .semibold)).foregroundStyle(Accent.shared.color).frame(width: 30)
@@ -90,14 +90,31 @@ struct ArtistsView: View {
 struct PlaylistsView: View {
     @EnvironmentObject var api: API
     @State private var lists: [Playlist]?
+    @State private var askName = false
+    @State private var newName = ""
+    @State private var open: String?
     var body: some View {
         ScrollView {
             if let lists {
-                if lists.isEmpty { EmptyNote(text: "No playlists yet. Make them in Navidrome, or import one from Spotify on the Request tab.") }
+                if lists.isEmpty { EmptyNote(text: "No playlists yet. Tap + to make one, add songs from any song's ⋯ menu, or import one from Spotify on the Request tab.") }
                 LazyVGrid(columns: gridCols, spacing: 22) { ForEach(lists) { PlaylistCard(playlist: $0, width: nil) } }.padding(18)
             } else { Loading() }
         }
         .navigationTitle("Playlists")
+        .toolbar { Button { newName = ""; askName = true } label: { Image(systemName: "plus") } }
+        .alert("New playlist", isPresented: $askName) {
+            TextField("Name", text: $newName)
+            Button("Create") {
+                let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !name.isEmpty else { return }
+                Task {
+                    do { let id = try await api.createPlaylist(name); lists = try? await api.rest("getPlaylists").playlists?.playlist ?? []; open = id }
+                    catch { Toast.shared.show(error.localizedDescription) }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+        .navigationDestination(item: $open) { PlaylistView(id: $0) }
         .refreshable { lists = try? await api.rest("getPlaylists").playlists?.playlist ?? [] }
         .task { if lists == nil { lists = (try? await api.rest("getPlaylists").playlists?.playlist) ?? [] } }
     }

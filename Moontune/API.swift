@@ -139,6 +139,16 @@ struct ImportJob: Codable, Identifiable, Hashable {
     var counts: ImportCounts
 }
 
+struct StatRow: Codable, Hashable { var name: String?; var decade: Int?; var songs: Int }
+struct FavCounts: Codable, Hashable { var songs: Int; var albums: Int; var artists: Int }
+struct LidarrCounts: Codable, Hashable { var downloading: Int?; var missing: Int?; var artists: Int?; var following: Int? }
+struct LibraryStats: Codable {
+    var songs: Int; var albums: Int; var artists: Int; var seconds: Double; var bytes: Double; var plays: Int
+    var playlists: Int; var favorites: FavCounts
+    var genres: [StatRow]; var formats: [StatRow]; var decades: [StatRow]
+    var lastScan: String?; var scanning: Bool; var lidarr: LidarrCounts?
+}
+
 struct APIError: LocalizedError { var message: String; var errorDescription: String? { message } }
 
 // MARK: - Client
@@ -173,9 +183,13 @@ final class API: ObservableObject {
     func streamURL(_ id: String) -> URL? { url("rest/stream", ["id": id]) }
     var cookies: [HTTPCookie] { base.flatMap { HTTPCookieStorage.shared.cookies(for: $0) } ?? [] }
 
-    func rest(_ method: String, _ params: [String: String] = [:]) async throws -> SubsonicBody {
+    func rest(_ method: String, _ params: [String: String] = [:], extra: [(String, String)] = []) async throws -> SubsonicBody {
         var p = params; p["f"] = "json"
-        guard let u = url("rest/" + method, p) else { throw APIError(message: "Set your server address first.") }
+        guard var u = url("rest/" + method, p) else { throw APIError(message: "Set your server address first.") }
+        if !extra.isEmpty, var c = URLComponents(url: u, resolvingAgainstBaseURL: false) {
+            c.queryItems = (c.queryItems ?? []) + extra.map { URLQueryItem(name: $0.0, value: $0.1) }
+            if let v = c.url { u = v }
+        }
         let (data, resp) = try await session.data(from: u)
         if (resp as? HTTPURLResponse)?.statusCode == 401 { me = nil; throw APIError(message: "Signed out") }
         let env = try decoder.decode(SubsonicEnvelope.self, from: data)
@@ -241,4 +255,23 @@ final class API: ObservableObject {
     }
     func playlistSongs(_ id: String) async throws -> [Song] { try await rest("getPlaylist", ["id": id]).playlist?.entry ?? [] }
     func setStar(_ on: Bool, _ key: String, _ id: String) async throws { _ = try await rest(on ? "star" : "unstar", [key: id]) }
+
+    // MARK: playlists
+    func myPlaylists() async throws -> [Playlist] {
+        (try await rest("getPlaylists").playlists?.playlist ?? []).filter { $0.owner == nil || $0.owner == me?.user }
+    }
+    @discardableResult
+    func createPlaylist(_ name: String, songs: [Song] = []) async throws -> String? {
+        try await rest("createPlaylist", ["name": name], extra: songs.map { ("songId", $0.id) }).playlist?.id
+    }
+    /// Adds the songs that aren't already in the playlist; returns how many were added.
+    func addToPlaylist(_ id: String, songs: [Song]) async throws -> Int {
+        let have = Set((try await playlistSongs(id)).map(\.id))
+        let add = songs.filter { !have.contains($0.id) }
+        if !add.isEmpty { _ = try await rest("updatePlaylist", ["playlistId": id], extra: add.map { ("songIdToAdd", $0.id) }) }
+        return add.count
+    }
+    func removeFromPlaylist(_ id: String, index: Int) async throws { _ = try await rest("updatePlaylist", ["playlistId": id, "songIndexToRemove": String(index)]) }
+    func renamePlaylist(_ id: String, name: String) async throws { _ = try await rest("updatePlaylist", ["playlistId": id, "name": name]) }
+    func deletePlaylist(_ id: String) async throws { _ = try await rest("deletePlaylist", ["id": id]) }
 }
